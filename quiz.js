@@ -5,6 +5,14 @@ let currentIndex = 0;
 let selectedChoiceIndex = null;
 let hasAnswered = false;
 
+// Per-question tracking: answered/correctness/flag status, indexed
+// the same as `questions`. Rebuilt fresh every time loadQuestions runs.
+let questionState = [];
+
+// Simple count-up timer, reset each time a new question set loads.
+let timerInterval = null;
+let elapsedSeconds = 0;
+
 let currentExam = "FE";
 let currentGRECategory = "quant";      // "quant" | "verbal"
 let currentGRESubsection = "all";      // depends on category, see maps below
@@ -68,10 +76,18 @@ const questionSubjectEl = document.getElementById("questionSubject");
 const questionTextEl = document.getElementById("questionText");
 const choicesListEl = document.getElementById("choicesList");
 const submitBtn = document.getElementById("submitBtn");
+const skipBtn = document.getElementById("skipBtn");
 const feedbackEl = document.getElementById("feedback");
 const feedbackResultEl = document.getElementById("feedbackResult");
 const feedbackExplanationEl = document.getElementById("feedbackExplanation");
 const nextBtn = document.getElementById("nextBtn");
+const finishTestBtn = document.getElementById("finishTestBtn");
+
+const timerDisplay = document.getElementById("timerDisplay");
+const solvedCounter = document.getElementById("solvedCounter");
+const flagBtn = document.getElementById("flagBtn");
+const questionNav = document.getElementById("questionNav");
+const scoreSummaryEl = document.getElementById("scoreSummary");
 
 const examTabs = document.querySelectorAll(".exam-tab");
 const greTabs = document.getElementById("greTabs");
@@ -80,6 +96,10 @@ const greCategoryTabs = document.querySelectorAll(".gre-category-tab");
 const quantSubTabs = document.getElementById("quantSubTabs");
 const verbalSubTabs = document.getElementById("verbalSubTabs");
 const greSubTabs = document.querySelectorAll(".gre-subtab");
+
+
+
+
 
 function setActiveExamTab(exam) {
     examTabs.forEach(tab => {
@@ -137,9 +157,96 @@ function updateGRESubTabs() {
     }
 }
 
+// ---------------- Timer ----------------
+
+function formatTime(totalSeconds) {
+    const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, "0");
+    const seconds = (totalSeconds % 60).toString().padStart(2, "0");
+    return `${minutes}:${seconds}`;
+}
+
+function startTimer() {
+    stopTimer();
+    elapsedSeconds = 0;
+    timerDisplay.textContent = formatTime(elapsedSeconds);
+
+    timerInterval = setInterval(() => {
+        elapsedSeconds++;
+        timerDisplay.textContent = formatTime(elapsedSeconds);
+    }, 1000);
+}
+
+function stopTimer() {
+    if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+    }
+}
+
+// ---------------- Solved counter ----------------
+
+function updateSolvedCounter() {
+    const solvedCount = questionState.filter(q => q.answered).length;
+    solvedCounter.textContent = `${solvedCount} / ${questions.length} answered`;
+}
+
+// ---------------- Question navigator (jump to any question,
+// see at a glance which are answered / flagged) ----------------
+
+function renderQuestionNav() {
+
+    questionNav.innerHTML = "";
+
+    questions.forEach((_, i) => {
+
+        const state = questionState[i];
+
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "nav-pill";
+        pill.textContent = i + 1;
+
+        if (i === currentIndex) pill.classList.add("current");
+        if (state.answered) pill.classList.add("solved");
+        if (state.flagged) pill.classList.add("flagged");
+
+        pill.addEventListener("click", () => goToQuestion(i));
+
+        questionNav.appendChild(pill);
+    });
+
+}
+
+function goToQuestion(index) {
+    if (index < 0 || index >= questions.length) return;
+    currentIndex = index;
+    showQuestion();
+}
+
+// ---------------- Flag for review ----------------
+
+function updateFlagButton() {
+    const state = questionState[currentIndex];
+    const flagged = !!(state && state.flagged);
+
+    flagBtn.classList.toggle("active", flagged);
+    flagBtn.textContent = flagged ? "🚩 Flagged" : "🚩 Flag for review";
+}
+
+flagBtn.addEventListener("click", () => {
+    const state = questionState[currentIndex];
+    if (!state) return;
+
+    state.flagged = !state.flagged;
+
+    updateFlagButton();
+    renderQuestionNav();
+});
+
 async function loadQuestions(exam, greCategory = "quant", greSubsection = "all") {
 
     currentExam = exam;
+    
     currentGRECategory = greCategory;
     currentGRESubsection = greSubsection;
     currentIndex = 0;
@@ -193,7 +300,19 @@ async function loadQuestions(exam, greCategory = "quant", greSubsection = "all")
             throw new Error("No questions returned");
         }
 
+        // Fresh per-question tracking for this set.
+        questionState = questions.map(() => ({
+            answered: false,
+            correct: null,
+            selectedAnswer: null,
+            correctAnswer: null,
+            explanation: null,
+            flagged: false
+        }));
+
         loadingState.style.display = "none";
+
+        startTimer();
 
         showQuestion();
 
@@ -244,10 +363,25 @@ function showQuestion() {
                 `${currentExam} — finished`;
         }
 
+        stopTimer();
+        renderScoreSummary();
+        renderQuestionNav();
+
         return;
     }
 
     const q = questions[currentIndex];
+    
+    const isFlagged = flaggedQuestionIds.has(String(q.id));
+
+    flagBtn.classList.toggle("active", isFlagged);
+
+    flagBtn.textContent = isFlagged
+        ? "✓ Flagged for review"
+        : "🚩 Flag for review";
+
+    skipBtn.disabled = false;
+    const state = questionState[currentIndex];
 
     selectedChoiceIndex = null;
     hasAnswered = false;
@@ -288,10 +422,62 @@ function showQuestion() {
         choicesListEl.appendChild(choiceDiv);
     });
 
-    submitBtn.disabled = true;
-    submitBtn.style.display = "block";
+    if (state && state.answered) {
 
-    feedbackEl.style.display = "none";
+        // Already answered earlier — restore the submitted state instead
+        // of showing a blank question (reachable via the nav pills).
+        selectedChoiceIndex = state.selectedAnswer;
+        hasAnswered = true;
+
+        const chosenEl = document.querySelector(
+            `.choice[data-index="${state.selectedAnswer}"]`
+        );
+
+        const correctEl = document.querySelector(
+            `.choice[data-index="${state.correctAnswer}"]`
+        );
+
+        if (chosenEl) {
+            chosenEl.classList.add("selected");
+            chosenEl.querySelector("input").checked = true;
+        }
+
+        if (correctEl) {
+            correctEl.classList.add("correct");
+        }
+
+        if (!state.correct && chosenEl) {
+            chosenEl.classList.add("incorrect");
+        }
+
+        feedbackResultEl.textContent =
+            state.correct ? "✓ Correct!" : "✗ Not quite.";
+
+        feedbackResultEl.className =
+            "feedback-result " + (state.correct ? "correct" : "incorrect");
+
+        feedbackExplanationEl.textContent = state.explanation || "";
+
+        submitBtn.style.display = "none";
+        skipBtn.style.display = "none";
+        feedbackEl.style.display = "block";
+
+        nextBtn.textContent = isLastQuestion()
+            ? "Finish Test →"
+            : "Next Question →";
+
+    } else {
+
+        submitBtn.disabled = true;
+        submitBtn.style.display = "block";
+        skipBtn.style.display = "inline-block";
+
+        feedbackEl.style.display = "none";
+    }
+
+    updateFlagButton();
+    updateSolvedCounter();
+    renderQuestionNav();
 
     questionCard.style.display = "block";
 
@@ -385,8 +571,29 @@ async function submitAnswer() {
             result.explanation || "";
 
         submitBtn.style.display = "none";
+        skipBtn.style.display = "none";
 
         feedbackEl.style.display = "block";
+
+        nextBtn.textContent = isLastQuestion()
+            ? "Finish Test →"
+            : "Next Question →";
+
+        // Persist this result so it's restored correctly if the user
+        // navigates away and comes back via the question nav.
+        questionState[currentIndex] = {
+            answered: true,
+            correct: result.correct,
+            selectedAnswer: selectedChoiceIndex,
+            correctAnswer: result.correctAnswer,
+            explanation: result.explanation || "",
+            flagged: questionState[currentIndex]
+                ? questionState[currentIndex].flagged
+                : false
+        };
+
+        updateSolvedCounter();
+        renderQuestionNav();
 
     } catch (err) {
 
@@ -408,6 +615,25 @@ function nextQuestion() {
     showQuestion();
 }
 
+function renderScoreSummary() {
+
+    const total = questions.length;
+    const answeredCount = questionState.filter(q => q.answered).length;
+    const correctCount = questionState.filter(q => q.correct === true).length;
+    const flaggedCount = questionState.filter(q => q.flagged).length;
+
+    const percent = total > 0
+        ? Math.round((correctCount / total) * 100)
+        : 0;
+
+    scoreSummaryEl.innerHTML = `
+        <p class="score-line">You scored <strong>${correctCount} / ${total}</strong> (${percent}%)</p>
+        <p class="score-meta">Answered: ${answeredCount} / ${total} — Flagged for review: ${flaggedCount}</p>
+        <p class="score-meta">Time: ${formatTime(elapsedSeconds)}</p>
+    `;
+
+}
+
 submitBtn.addEventListener(
     "click",
     submitAnswer
@@ -417,6 +643,24 @@ nextBtn.addEventListener(
     "click",
     nextQuestion
 );
+
+// Flag or unflag the current question
+flagBtn.addEventListener("click", () => {
+    const state = questionState[currentIndex];
+    if (!state) return;
+
+    state.flagged = !state.flagged;
+
+    updateFlagButton();
+    renderQuestionNav();
+});
+
+// Skip current question
+skipBtn.addEventListener("click", () => {
+    if (hasAnswered) return;
+
+    nextQuestion();
+});
 
 // Main FE / PE / GRE tabs
 examTabs.forEach(tab => {
