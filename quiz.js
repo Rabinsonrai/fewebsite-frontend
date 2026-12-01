@@ -372,13 +372,7 @@ function showQuestion() {
 
     const q = questions[currentIndex];
     
-    const isFlagged = flaggedQuestionIds.has(String(q.id));
-
-    flagBtn.classList.toggle("active", isFlagged);
-
-    flagBtn.textContent = isFlagged
-        ? "✓ Flagged for review"
-        : "🚩 Flag for review";
+    updateFlagButton();
 
     skipBtn.disabled = false;
     const state = questionState[currentIndex];
@@ -644,16 +638,7 @@ nextBtn.addEventListener(
     nextQuestion
 );
 
-// Flag or unflag the current question
-flagBtn.addEventListener("click", () => {
-    const state = questionState[currentIndex];
-    if (!state) return;
 
-    state.flagged = !state.flagged;
-
-    updateFlagButton();
-    renderQuestionNav();
-});
 
 // Skip current question
 skipBtn.addEventListener("click", () => {
