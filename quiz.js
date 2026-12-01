@@ -604,6 +604,10 @@ async function submitAnswer() {
 
 }
 
+function isLastQuestion() {
+    return currentIndex === questions.length - 1;
+}
+
 function nextQuestion() {
     currentIndex++;
     showQuestion();
