@@ -168,6 +168,18 @@
    BUTTONS
 ========================= */
 
+/* Skip button - white style */
+#skipBtn {
+    background: #ffffff;
+    color: #222222;
+    border: 1.5px solid #cccccc;
+}
+
+#skipBtn:hover {
+    background: #f0f0f0;
+    border-color: #999999;
+}
+
 .quiz-button {
     font-family: var(--font-mono);
     background: var(--blueprint);
